@@ -25,7 +25,7 @@ import { EXIDX } from '../lib/exercises.js'
 import { exerciseNameFor } from '../lib/i18n.js'
 import {
   COVERS, coverCss, SCORING, REACTIONS, leaderboard, teamScores, progressOf, runActivity, workoutActivity, myChallenges,
-  createChallenge, joinChallenge, manualActivity, VISIBILITY, discoverChallenges, joinOpen, setVisibility, DUEL_LIFTS, liftsOf, liftBoards, leaveChallenge, deleteChallenge, loadChallenge, postCheckin, deleteCheckin, setReaction,
+  createChallenge, joinChallenge, manualActivity, VISIBILITY, discoverChallenges, joinOpen, setVisibility, DUEL_LIFTS, liftsOf, liftBoards, leaveChallenge, deleteChallenge, setHidden, loadChallenge, postCheckin, deleteCheckin, setReaction,
   addComment, loadMessages, sendMessage, watchChallenge, shrinkPhoto, routeOf, likeInfo, setLike
 } from '../lib/challenges-group.js'
 
@@ -74,7 +74,7 @@ let boardsCache = null
 async function allBoards() {
   if (boardsCache) return boardsCache
   const boards = []
-  for (const c of (await myChallenges()).slice(0, 30)) {
+  for (const c of (await myChallenges()).slice(0, 100)) {
     try { const d = await loadChallenge(c.id); if (d) boards.push({ c: d.challenge, rows: leaderboard(d.challenge, d.members, d.checkins), count: d.members.length }) } catch { /* skip */ }
   }
   boardsCache = boards
@@ -272,11 +272,16 @@ export function ChallengesHome() {
   const [code, setCode] = useState('')
   const [view, setView] = useState('mine')
   const myName = useMyName()
+  const [medals, setMedals] = useState({})
   useEffect(() => { if (user) myChallenges().then(setList, e => setErr(e.message)) }, [user?.id])
+  useEffect(() => {
+    if (!user || view !== 'archive') return
+    historyOf(user.id).then(h => setMedals(Object.fromEntries(h.filter(x => x.medal).map(x => [x.c.id, x.medal]))), () => {})
+  }, [user?.id, view])
   if (!user) return <div className="narrow cg"><Header title="Desafios" /><NeedAccount /></div>
   const today = todayIso()
   const live = (list || []).filter(c => c.ends >= today)
-  const over = (list || []).filter(c => c.ends < today)
+  const over = (list || []).filter(c => c.ends < today && !c.hidden)
   const join = async () => {
     setErr('')
     try {
@@ -292,9 +297,14 @@ export function ChallengesHome() {
       <button type="button" className="cg-btn ghost" onClick={() => setJoining(j => !j)}><Icon name="key" />Entrar com código</button>
     </div>
     <div className="cg-seg" role="tablist" style={{ marginTop: 0 }}>
-      {[['mine', 'Meus desafios'], ['discover', 'Descobrir']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}
+      {[['mine', 'Meus desafios'], ['archive', 'Arquivados'], ['discover', 'Descobrir']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}
     </div>
-    {view === 'discover' ? <Discover onCode={() => { setView('mine'); setJoining(true) }} /> : <>
+    {view === 'discover' ? <Discover onCode={() => { setView('mine'); setJoining(true) }} /> : view === 'archive' ? <>
+      {err && <p className="cg-err">{err}</p>}
+      {list === null && !err && <p className="muted">Carregando…</p>}
+      {list && !over.length && <div className="card"><p className="muted" style={{ margin: 0 }}>Os desafios encerrados ficam guardados aqui, com a sua medalha.</p></div>}
+      {over.map(c => <ChallengeCard key={c.id} c={c} today={today} medal={medals[c.id]} />)}
+    </> : <>
     {joining && <div className="card cg-join">
       <input className="cg-in" placeholder="CRG-XXXX" value={code} autoFocus onChange={e => setCode(e.target.value.toUpperCase())} onKeyDown={e => { if (e.key === 'Enter') join() }} />
       <button type="button" className="cg-btn" disabled={code.trim().length < 6} onClick={join}>Entrar</button>
@@ -304,8 +314,7 @@ export function ChallengesHome() {
     {list && !list.length && <div className="card"><p className="muted" style={{ margin: 0 }}>Você ainda não está em nenhum desafio. Crie um e mande o código para os amigos, ou entre com o código de alguém.</p></div>}
     {live.length > 0 && <div className="cg-k">Em andamento</div>}
     {live.map(c => <ChallengeCard key={c.id} c={c} today={today} />)}
-    {over.length > 0 && <div className="cg-k">Encerrados</div>}
-    {over.map(c => <ChallengeCard key={c.id} c={c} today={today} />)}
+    {over.length > 0 && <button type="button" className="cg-btn ghost" onClick={() => setView('archive')}><Icon name="trophy" />Ver {over.length} {over.length === 1 ? 'desafio encerrado' : 'desafios encerrados'}</button>}
     </>}
   </div>
 }
@@ -339,13 +348,14 @@ function Discover({ onCode }) {
   })}</div>
 }
 
-function ChallengeCard({ c, today }) {
+function ChallengeCard({ c, today, medal }) {
   const nav = useNavigate()
   const p = progressOf(c, today)
   return <button type="button" className="cg-card" onClick={() => nav('/desafios/' + c.id)}>
     <span className="cg-cover" style={{ background: coverCss(c.cover) }}><b>{c.name}</b></span>
     <span className="cg-meta">
       <span className="cg-avs">{c.members.slice(0, 5).map(m => <Avatar key={m.user_id} name={m.name} person={c.people?.[m.user_id]} size={26} />)}<span className="small muted">{c.members.length} {c.members.length === 1 ? 'pessoa' : 'pessoas'}</span></span>
+      {medal && <span className="cg-card-medal" aria-label={medal.place + 'º lugar'} dangerouslySetInnerHTML={{ __html: medalSVG(medal.kind, medal.place) }} />}
       <span className={'lv-chip ' + (p.over ? '' : 'hot')}>{p.over ? 'encerrado' : !p.started ? 'começa ' + shortDate(c.starts) : p.left === 0 ? 'último dia' : 'faltam ' + p.left + ' dias'}</span>
     </span>
   </button>
@@ -485,6 +495,11 @@ export function ChallengePage() {
     if (!window.confirm(mine ? 'Apagar este desafio para todos?' : 'Sair deste desafio?')) return
     try { await (mine ? deleteChallenge(c.id) : leaveChallenge(c.id)); nav('/desafios', { replace: true }) } catch (e) { alert(e.message) }
   }
+  const hidden = !!members.find(m => m.user_id === data.me)?.hidden
+  const toggleHidden = async () => {
+    if (!hidden && !window.confirm('Tirar dos seus arquivados? A medalha e o histórico continuam no seu perfil.')) return
+    try { await setHidden(c.id, !hidden); boardsCache = null; if (hidden) { setMenu(false); reload() } else nav('/desafios', { replace: true }) } catch (e) { alert(e.message) }
+  }
   const meRow = rows.find(r => r.user_id === data.me)
   const leader = rows[0] && rows[0].score > 0 ? rows[0] : null
   const unit = SCORING[c.scoring].unit
@@ -524,10 +539,11 @@ export function ChallengePage() {
     {menu && <div className="card cg-menu">
       <button type="button" className="plain" onClick={invite}>Convidar · código {c.code}</button>
       {mine && Object.entries(VISIBILITY).filter(([k]) => k !== (c.visibility || 'code')).map(([k, v]) => <button key={k} type="button" className="plain" onClick={async () => { try { await setVisibility(c.id, k); setMenu(false); reload() } catch (e) { alert(e.message) } }}>Mudar para: {v.name}</button>)}
-      <button type="button" onClick={leave}>{mine ? 'Apagar desafio' : 'Sair do desafio'}</button>
+      {p.over ? <button type="button" className="plain" onClick={toggleHidden}>{hidden ? 'Voltar para os arquivados' : 'Tirar da minha lista'}</button>
+        : <button type="button" onClick={leave}>{mine ? 'Apagar desafio' : 'Sair do desafio'}</button>}
     </div>}
     {loc.state?.created && <div className="card cg-created"><b>Desafio criado!</b><p className="muted small">Mande o código <b>{c.code}</b> ou o link para os amigos entrarem.</p><button type="button" className="cg-btn" onClick={invite}><Icon name="share" />Convidar</button></div>}
-    <button type="button" className="cg-btn" onClick={() => nav('/desafios/postar', { state: { only: c.id } })}><Icon name="camera" />Postar uma atividade</button>
+    {!p.over && <button type="button" className="cg-btn" onClick={() => nav('/desafios/postar', { state: { only: c.id } })}><Icon name="camera" />Postar uma atividade</button>}
     <div className="cg-seg" role="tablist">
       {[['feed', 'Feed'], ['ranking', 'Ranking'], ['chat', 'Chat']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
     </div>
@@ -627,7 +643,7 @@ function Feed({ data, people: given, reload }) {
           {/* the CARGA seal: this one was recorded in the app (a photo alone carries none). With a
               photo or a map they sit on its corner instead, so the name's line stays short */}
           {!(c.photo_url || route) && badges}
-          {c.user_id === me && <button type="button" className="iconbtn cg-del" onClick={() => remove(c)} aria-label="Apagar"><Icon name="trash" /></button>}
+          {c.user_id === me && data.challenge.ends >= todayIso() && <button type="button" className="iconbtn cg-del" onClick={() => remove(c)} aria-label="Apagar"><Icon name="trash" /></button>}
         </div>
         {(c.photo_url || route) && <div className="cg-ph">
           {c.photo_url ? <img src={c.photo_url} alt={'Foto de ' + names[c.user_id]} loading="lazy" /> : <MiniRoute points={route} />}

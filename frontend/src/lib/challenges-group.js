@@ -206,9 +206,9 @@ export const VISIBILITY = {
 export async function myChallenges() {
   const uid = await me()
   if (!uid) return []
-  const { data, error } = await db().from('challenge_members').select('team, challenges(*)').eq('user_id', uid)
+  const { data, error } = await db().from('challenge_members').select('team, hidden, challenges(*)').eq('user_id', uid)
   if (error) fail(error)
-  const list = (data || []).map(r => ({ ...r.challenges, team: r.team })).filter(c => c.id)
+  const list = (data || []).map(r => ({ ...r.challenges, team: r.team, hidden: !!r.hidden })).filter(c => c.id)
   if (!list.length) return []
   const { data: mem } = await db().from('challenge_members').select('challenge_id, user_id, name').in('challenge_id', list.map(c => c.id))
   const people = await peopleOf((mem || []).map(m => m.user_id))
@@ -270,6 +270,12 @@ export async function leaveChallenge(id) {
   const { error } = await db().from('challenge_members').delete().eq('challenge_id', id).eq('user_id', uid)
   if (error) fail(error)
 }
+/** Takes a finished challenge out of my own list (or puts it back); its medal and history stay. */
+export async function setHidden(id, hidden) {
+  const uid = await me()
+  const { error } = await db().from('challenge_members').update({ hidden }).eq('challenge_id', id).eq('user_id', uid)
+  if (error) fail(error)
+}
 export async function deleteChallenge(id) {
   const { error } = await db().from('challenges').delete().eq('id', id)
   if (error) fail(error)
@@ -287,7 +293,7 @@ export async function peopleOf(ids) {
 export async function loadChallenge(id) {
   const [c, m, k] = await Promise.all([
     db().from('challenges').select('*').eq('id', id).maybeSingle(),
-    db().from('challenge_members').select('user_id, name, team, joined_at').eq('challenge_id', id),
+    db().from('challenge_members').select('user_id, name, team, joined_at, hidden').eq('challenge_id', id),
     db().from('checkins').select('*').eq('challenge_id', id).order('created_at', { ascending: false }).limit(500),
   ])
   if (c.error || m.error || k.error) fail(c.error || m.error || k.error)
