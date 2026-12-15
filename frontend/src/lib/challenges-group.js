@@ -145,7 +145,7 @@ export function progressOf(ch, today) {
 
 /* ---------- what an activity posts ---------- */
 
-const localDay = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
+export const localDay = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
 
 /** A run, walk, ride or class (S.runs) as a check-in. */
 export function runActivity(run, status) {
@@ -169,14 +169,19 @@ export function runActivity(run, status) {
 }
 
 /** A check-in with only a photo: what was done, as the person says it. Counts half. */
-export function manualActivity({ title, kind = 'other', minutes = 0, km = 0, time = '' }) {
+// `day`: the day it was done (a workout forgotten is posted later, up to 7 days back); `ex`: the exercises done
+export const POST_BACK_DAYS = 7
+export function manualActivity({ title, kind = 'other', minutes = 0, km = 0, time = '', day = '', ex = [] }) {
   // a race's time typed as 42:15 or 1:02:30
   const parts = String(time || '').trim().split(':').map(Number)
   const sec = parts.length > 1 && parts.every(Number.isFinite) ? parts.reduce((t, x) => t * 60 + x, 0) : 0
   const now = Date.now()
-  return { activity_id: 'foto-' + now.toString(36), day: localDay(now), kind, title: String(title || '').trim().slice(0, 80) || 'Treino',
+  const names = (Array.isArray(ex) ? ex : []).map(x => String(x || '').trim().slice(0, 50)).filter(Boolean).slice(0, 12)
+  const typed = String(title || '').trim().slice(0, 80)
+  const auto = names.length ? ('Treino: ' + names.slice(0, 2).join(', ') + (names.length > 2 ? ' +' + (names.length - 2) : '')).slice(0, 80) : ''
+  return { activity_id: 'foto-' + now.toString(36), day: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : localDay(now), kind, title: typed || auto || 'Treino',
     minutes: sec ? Math.round(sec / 60) : Math.max(0, Math.min(1440, Math.round(Number(minutes) || 0))), km: ['run', 'walk', 'ride'].includes(kind) ? Math.max(0, Math.min(1000, Number(km) || 0)) : 0,
-    status: null, stats: sec ? { sec } : {}, verified: false }
+    status: null, stats: { ...(sec ? { sec } : {}), ...(names.length ? { ex: names } : {}) }, verified: false }
 }
 
 /** A gym workout as a check-in. */

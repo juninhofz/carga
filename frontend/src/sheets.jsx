@@ -3464,6 +3464,25 @@ export function startFlow(routineIds) {
   if (S().weighIn === false || !isOn(S(), 'body')) { beginWorkout(routineIds, null); return }
   bwSheet({ required: true, onDone: bw => beginWorkout(routineIds, bw) })
 }
+// CARGA: today's session from exercises picked one by one (Start → "Escolher os exercícios de hoje"):
+// each with the library's usual start (pickedExerciseConfig), no routine behind it.
+export function startChosen(exercises) {
+  const ids = (exercises || []).map(e => e.id).filter(Boolean)
+  if (!ids.length) return
+  if (S().weighIn === false || !isOn(S(), 'body')) { beginChosen(ids, null); return }
+  bwSheet({ required: true, onDone: bw => beginChosen(ids, bw) })
+}
+function beginChosen(ids, bw) {
+  const st = S()
+  const routine = { id: 'escolhidos', name: t('Freestyle'), ex: ids.map(id => ({ ...pickedExerciseConfig(id), id })) }
+  const entries = buildSessionEntries(st, routine)
+  update(s => {
+    s.active = { id: uid(), d: todayISO(), start: Date.now(), routineIds: [], name: t('Freestyle'), bw: bw || null, cur: 0, entries, workoutView: st.workoutView || 'cards' }
+  })
+  useUI.getState().stopRest()
+  navToWorkout()
+  autoGymHere()
+}
 // `opts` from the Apple Watch (lib/watch-sync.js): a session started there keeps the watch's id,
 // so the sets ticked on it find it, and its start time, however late the phone hears of it.
 export function beginWorkout(routineIds, bw, { id = null, start = null } = {}) {

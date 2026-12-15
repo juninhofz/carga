@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import DateField from '../components/DateField.jsx'
+import { pickExercisesSheet } from '../components/PickExercises.jsx'
+import { exerciseNameText } from '../lib/format.js'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import Icon from '../components/Icon.jsx'
@@ -25,7 +28,7 @@ import { EXIDX } from '../lib/exercises.js'
 import { exerciseNameFor } from '../lib/i18n.js'
 import {
   COVERS, coverCss, SCORING, REACTIONS, leaderboard, teamScores, progressOf, runActivity, workoutActivity, myChallenges,
-  createChallenge, joinChallenge, manualActivity, VISIBILITY, discoverChallenges, joinOpen, setVisibility, DUEL_LIFTS, liftsOf, liftBoards, leaveChallenge, deleteChallenge, setHidden, loadChallenge, postCheckin, deleteCheckin, setReaction,
+  createChallenge, joinChallenge, manualActivity, localDay, POST_BACK_DAYS, VISIBILITY, discoverChallenges, joinOpen, setVisibility, DUEL_LIFTS, liftsOf, liftBoards, leaveChallenge, deleteChallenge, setHidden, loadChallenge, postCheckin, deleteCheckin, setReaction,
   addComment, loadMessages, sendMessage, watchChallenge, shrinkPhoto, routeOf, likeInfo, setLike
 } from '../lib/challenges-group.js'
 
@@ -601,6 +604,13 @@ function MiniRoute({ points }) {
   return <svg className="cg-route" viewBox="0 0 320 200" aria-hidden="true"><path d={d} fill="none" stroke="#ff6b00" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" /></svg>
 }
 
+/** " · treino de ontem" when a check-in is for another day than the one it was posted on. */
+const doneEarlier = c => {
+  const posted = localDay(Date.parse(c.created_at))
+  if (!c.day || c.day >= posted) return ''
+  const back = Math.round((Date.parse(posted + 'T12:00:00') - Date.parse(c.day + 'T12:00:00')) / 86400000)
+  return back === 1 ? ' · treino de ontem' : ' · treino de ' + shortDate(c.day)
+}
 const KIND_NAME = { gym: 'Academia', run: 'Corrida', walk: 'Caminhada', ride: 'Pedal', sport: 'Aula' }
 // the phone's own emoji for now (CARGA's own reactions are for later)
 const REACT_EMOJI = { fire: '🔥', strong: '💪', clap: '👏' }
@@ -639,7 +649,7 @@ function Feed({ data, people: given, reload }) {
       </> : null
       return <article key={c.id} className="cg-post">
         <div className="cg-post-top"><Avatar name={names[c.user_id]} person={people[c.user_id]} size={38} uid={c.user_id} />
-          <span className="t"><Who name={c.user_id === me ? 'Você' : names[c.user_id]} person={people[c.user_id]} /><small className="muted">{ago(c.created_at)} · {c.title || KIND_NAME[c.kind]}</small></span>
+          <span className="t"><Who name={c.user_id === me ? 'Você' : names[c.user_id]} person={people[c.user_id]} /><small className="muted">{ago(c.created_at)} · {c.title || KIND_NAME[c.kind]}{doneEarlier(c)}</small></span>
           {/* the CARGA seal: this one was recorded in the app (a photo alone carries none). With a
               photo or a map they sit on its corner instead, so the name's line stays short */}
           {!(c.photo_url || route) && badges}
@@ -651,6 +661,7 @@ function Feed({ data, people: given, reload }) {
           {tags.length > 0 && <div className="cg-tags">{tags.map(t => <span key={t}>{t}</span>)}</div>}
         </div>}
         {!c.photo_url && !route && tags.length > 0 && <div className="cg-tags inline">{tags.map(t => <span key={t}>{t}</span>)}</div>}
+        {Array.isArray(c.stats?.ex) && c.stats.ex.length > 0 && <p className="cg-ex"><b>Exercícios:</b> {c.stats.ex.join(' · ')}</p>}
         {c.caption && <p className="cg-cap">{c.caption}</p>}
         <div className="cg-react">
           {REACTIONS.map(([k, label]) => {
@@ -725,10 +736,10 @@ export function PostCheckin() {
   const given = useMemo(() => loc.state?.activity || activityByKey(S, handoff?.key) || null, [loc.state, handoff])
   // 'app': an activity recorded in CARGA, counts whole; 'photo': a photo and what was done, counts half
   const [mode, setMode] = useState('app')
-  const [man, setMan] = useState({ title: '', kind: 'gym', minutes: '', km: '' })
+  const [man, setMan] = useState({ title: '', kind: 'gym', minutes: '', km: '', day: '', ex: [] })
   const fromApp = useMemo(() => given || recent[pick]?.act() || null, [given, pick, recent])
   useEffect(() => { if (!given && !recent.length) setMode('photo') }, [recent.length])
-  const activity = mode === 'photo' ? manualActivity(man) : fromApp
+  const activity = mode === 'photo' ? manualActivity({ ...man, ex: man.ex.map(x => exerciseNameText(x)) }) : fromApp
   const [list, setList] = useState(null)
   const [chosen, setChosen] = useState({})
   const handed = handoff?.photo instanceof Blob ? handoff.photo : null
@@ -748,7 +759,8 @@ export function PostCheckin() {
     }, e => setErr(e.message))
   }, [user?.id])
   if (!user) return <div className="narrow cg"><Header title="Postar" back /><NeedAccount /></div>
-  const fits = c => !((c.scoring === 'km' && !['run', 'walk', 'ride'].includes(activity?.kind)) || (c.scoring === 'race' && !['run', 'walk'].includes(activity?.kind)) || (c.scoring === 'lifts' && (activity?.kind !== 'gym' || activity?.verified === false)))
+  const dayOk = c => !activity?.day || activity.day >= c.starts
+  const fits = c => dayOk(c) && !((c.scoring === 'km' && !['run', 'walk', 'ride'].includes(activity?.kind)) || (c.scoring === 'race' && !['run', 'walk'].includes(activity?.kind)) || (c.scoring === 'lifts' && (activity?.kind !== 'gym' || activity?.verified === false)))
   const targets = (list || []).filter(c => chosen[c.id] && fits(c))
   // a photo-only check-in always needs its photo: it is the only proof
   const needsPhoto = (mode === 'photo' || targets.some(c => c.photo_required)) && !photo
@@ -776,6 +788,13 @@ export function PostCheckin() {
       <p className="muted small" style={{ margin: 0 }}>Treinou sem gravar no app? Poste a foto e conte o que fez.</p>
       <div className="cg-kinds">{[['gym', 'Academia'], ['run', 'Corrida'], ['walk', 'Caminhada'], ['ride', 'Pedal'], ['sport', 'Aula'], ['other', 'Outro']].map(([k, l]) =>
         <button key={k} type="button" className={'lv-chip' + (man.kind === k ? ' hot' : '')} onClick={() => setMan(m => ({ ...m, kind: k }))}>{l}</button>)}</div>
+      <div className="cg-f"><span>Quando foi?</span>
+        <div className="cg-kinds">{[[0, 'Hoje'], [1, 'Ontem']].map(([n, l]) => { const d = localDay(Date.now() - n * 86400000); return <button key={n} type="button" className={'lv-chip' + ((man.day || localDay(Date.now())) === d ? ' hot' : '')} onClick={() => setMan(m => ({ ...m, day: d }))}>{l}</button> })}
+          <DateField compact value={man.day || localDay(Date.now())} min={localDay(Date.now() - POST_BACK_DAYS * 86400000)} max={localDay(Date.now())} label="Dia do treino" onChange={d => setMan(m => ({ ...m, day: d }))} /></div>
+        {man.day && man.day < localDay(Date.now()) && <small className="muted">Vai valer no dia do treino, não no de hoje.</small>}</div>
+      {['gym', 'other'].includes(man.kind) && <div className="cg-f"><span>Quais exercícios</span>
+        {man.ex.length > 0 && <div className="cg-kinds">{man.ex.map(x => <button key={x.id} type="button" className="lv-chip hot" onClick={() => setMan(m => ({ ...m, ex: m.ex.filter(y => y.id !== x.id) }))}>{exerciseNameText(x)} ✕</button>)}</div>}
+        <button type="button" className="cg-btn ghost" onClick={() => pickExercisesSheet({ title: 'Quais exercícios você fez?', confirm: 'Pronto', initial: man.ex, onDone: ex => setMan(m => ({ ...m, ex })) })}><Icon name="plus" />{man.ex.length ? 'Mudar os exercícios' : 'Escolher os exercícios'}</button></div>}
       <label className="cg-f"><span>O que você fez</span><input className="cg-in" maxLength={80} placeholder="Ex.: Treino de perna" value={man.title} onChange={e => setMan(m => ({ ...m, title: e.target.value }))} /></label>
       <div className="cg-two">
         <label className="cg-f"><span>Minutos</span><input className="cg-in" type="number" inputMode="numeric" min="0" max="600" placeholder="60" value={man.minutes} onChange={e => setMan(m => ({ ...m, minutes: e.target.value }))} /></label>
@@ -797,7 +816,7 @@ export function PostCheckin() {
         {list === null ? <p className="muted">Carregando…</p> : !list.length ? <p className="muted">Você não está em nenhum desafio em andamento.</p>
           : <div className="cg-checks">{list.map(c => <label key={c.id} className={fits(c) ? '' : 'off'}>
             <input type="checkbox" disabled={!fits(c)} checked={!!chosen[c.id] && fits(c)} onChange={e => setChosen(x => ({ ...x, [c.id]: e.target.checked }))} />
-            <span>{c.name}</span><small className="muted">{fits(c) ? SCORING[c.scoring].name : 'só corrida'}{c.photo_required ? ' · foto' : ''}</small></label>)}</div>}
+            <span>{c.name}</span><small className="muted">{!dayOk(c) ? 'ainda não tinha começado' : fits(c) ? SCORING[c.scoring].name : 'só corrida'}{c.photo_required ? ' · foto' : ''}</small></label>)}</div>}
       </div>
       {needsPhoto && <p className="muted small">{mode === 'photo' ? 'Escolha a foto do treino.' : 'Um dos desafios marcados pede foto.'}</p>}
       {err && <p className="cg-err">{err}</p>}

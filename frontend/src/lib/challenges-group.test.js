@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { leaderboard, teamScores, progressOf, checkinScore, routeOf } from './challenges-group.js'
+import { leaderboard, teamScores, progressOf, checkinScore, routeOf, manualActivity } from './challenges-group.js'
 import { encodeRows } from './run-track.js'
 
 const ch = scoring => ({ starts: '2026-11-01', ends: '2026-11-30', scoring })
@@ -85,5 +85,29 @@ describe('a lifting duel', () => {
     const rows = leaderboard(duel, ms, cks)
     expect(rows.map(r => [r.name, r.score])).toEqual([['Ana', 3], ['Bia', 2]])
     expect(liftBoards(duel, ms, cks)[0].rows.map(x => x.kg)).toEqual([80, 75])
+  })
+})
+
+describe('a workout posted for another day', () => {
+  it('keeps the day it was done and the exercises, and is a photo post (half credit)', () => {
+    const a = manualActivity({ title: '', kind: 'gym', minutes: 50, day: '2026-12-14', ex: ['Agachamento', 'Leg press', 'Stiff'] })
+    expect(a.day).toBe('2026-12-14')
+    expect(a.title).toBe('Treino: Agachamento, Leg press +1')
+    expect(a.stats.ex).toEqual(['Agachamento', 'Leg press', 'Stiff'])
+    expect(a.verified).toBe(false)
+  })
+  it('without a day it is today, a typed title wins, a bad day is ignored', () => {
+    const a = manualActivity({ title: 'Perna', kind: 'gym', day: 'ontem', ex: [] })
+    expect(a.day).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(a.title).toBe('Perna')
+    expect(a.stats.ex).toBeUndefined()
+  })
+  it('counts on its own day in a days challenge', () => {
+    const ch = { scoring: 'days', starts: '2026-12-08', ends: '2026-12-30' }
+    const members = [{ user_id: 'u1', name: 'A' }]
+    const row = (day, id) => ({ id, user_id: 'u1', day, kind: 'gym', verified: false, created_at: '2026-12-15T10:00:00Z', stats: {} })
+    const rows = leaderboard(ch, members, [row('2026-12-14', 'a'), row('2026-12-15', 'b'), row('2026-12-14', 'c')])
+    expect(rows[0].days).toBe(2)           // yesterday counted once, today once
+    expect(rows[0].score).toBe(1)          // a photo alone is half a day: two halves
   })
 })
